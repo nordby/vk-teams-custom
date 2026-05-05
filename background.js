@@ -1,7 +1,18 @@
 // VK Teams Custom Reactions - Background Service Worker
 // Handles AI API requests to bypass CORS
+import './jszip.min.js';
 
 console.log('[VK Teams AI Background] Service worker loaded');
+/**
+     * Generate UUID for request ID
+     */
+function generateUUID() {
+    return 'xxxxxx-xxxxxxxxxx'.replace(/[x]/g, function(c) {
+        const r = Math.random() * 10 | 0;
+        //const v = c === 'x' ? r : (r & 0x3 | 0x8);
+        return r.toString(10);
+    });
+}
 
 // Handle messages from content script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -54,7 +65,186 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         return true; // Will respond asynchronously
     }
+
+    if (message.type === "LOAD_HISTORY_REQUEST") {
+        // Вызываем асинхронную функцию, не блокируя основной поток слушателя
+        processDialogs(message.payload, sender.tab.id)
+            .catch(err => console.error("Критическая ошибка:", err));
+        
+        // Обязательно возвращаем true, чтобы канал связи оставался открытым для асинхронных ответов
+        return true;
+    }
+
 });
+
+function generateMessengerHTML(data) {
+    // Сортируем от старых к новым
+    const messages = [...data.results.messages].sort((a, b) => a.time - b.time);
+
+    const messageHtml = messages.map(msg => {
+        const time = new Date(msg.time * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const date = new Date(msg.time * 1000).toLocaleDateString('ru-RU');
+        const isOut = msg.outgoing === true;
+        const sender = msg.chat ? msg.chat.sender : (msg.originator || "");
+        
+        let contentHtml = "";
+
+        // 1. Проверяем основной текст
+        if (msg.text) {
+            contentHtml += `<div class="text">${msg.text}</div>`;
+        }
+
+        // 2. Собираем все из массива parts
+        if (msg.parts && msg.parts.length > 0) {
+            msg.parts.forEach(part => {
+                const partText = part.text || part.captionedContent?.caption || "";
+                if (partText) contentHtml += `<div class="text">${partText}</div>`;
+            });
+        }
+
+        // 3. Собираем все медиа из filesharing
+        if (msg.filesharing && msg.filesharing.length > 0) {
+            msg.filesharing.forEach(file => {
+                if (file.mime && file.mime.includes('image')) {
+                    contentHtml += `<img src="${file.original_url}" style="max-width:100%; border-radius:8px; margin-bottom:5px; display:block;">`;
+                }
+                if (file.caption) {
+                    contentHtml += `<div class="text">${file.caption}</div>`;
+                } else if (!file.mime.includes('image')) {
+                    contentHtml += `<div class="text">📎 Файл: ${file.name}</div>`;
+                }
+            });
+        }
+        let messageText='';
+        // Если это сервисное сообщение (добавление в чат и т.д.)
+        if (msg.class === "event" && !msg.text) {
+            const memberEvent = msg.chat?.memberEvent;
+            if (memberEvent) {
+                messageText = `👤 ${sender} добавил участников: ${memberEvent.members.join(', ')}`;
+            }
+            return `<div class="event-message">${messageText} <br><small>${date} ${time}</small></div>`;
+        }
+
+        return `
+        <div class="message-row ${isOut ? 'out' : 'in'}">
+            <div class="bubble">
+                <div class="sender-name">${sender}</div>
+                ${contentHtml}
+                <div class="meta">
+                    <span class="date">${date}</span>
+                    <span class="time">${time}</span>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body { background: #e6ebee; font-family: 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 20px; }
+        .container { max-width: 650px; margin: 0 auto; display: flex; flex-direction: column; }
+        
+        /* Строки сообщений */
+        .message-row { display: flex; margin-bottom: 10px; width: 100%; }
+        .message-row.in { justify-content: flex-start; }
+        .message-row.out { justify-content: flex-end; }
+
+        /* Облачка */
+        .bubble { 
+            max-width: 80%; padding: 8px 12px; border-radius: 12px; 
+            position: relative; box-shadow: 0 1px 2px rgba(0,0,0,0.1); 
+        }
+        .in .bubble { background: #ffffff; border-bottom-left-radius: 2px; }
+        .out .bubble { background: #effdde; border-bottom-right-radius: 2px; }
+
+        /* Имя отправителя */
+        .sender-name { font-size: 11px; font-weight: bold; color: #128c7e; margin-bottom: 4px; }
+        .out .sender-name { color: #075e54; text-align: right; }
+
+        .text { font-size: 14px; color: #333; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+        
+        .meta { display: flex; justify-content: flex-end; font-size: 10px; color: #999; margin-top: 4px; gap: 6px; }
+
+        /* Системные уведомления */
+        .event-message { 
+            align-self: center; background: rgba(0,0,0,0.05); color: #666; 
+            font-size: 12px; padding: 6px 15px; border-radius: 20px; 
+            margin: 15px 0; text-align: center; max-width: 90%;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        ${messageHtml}
+    </div>
+</body>
+</html>`;
+}
+
+    async function processDialogs(message, tabId) {
+            // ВАЖНО: Инициализация объекта JSZip
+            const zip = new JSZip(); 
+            const { connectData, dialogsData } = message;
+            const total = dialogsData.dialogs.length;
+            console.log("LOAD_HISTORY_REQUEST total: ", total, "aim ", connectData.aimsid)
+            for (let i = 0; i < total; i++) {
+                const dialog = dialogsData.dialogs[i];   
+                 // Отправляем прогресс в content.js
+                chrome.tabs.sendMessage(tabId, { type: "PROGRESS", current: i + 1, total: total });
+
+                try {
+                    const requestBody = {
+                        "reqId": generateUUID(),
+                    "aimsid": connectData.aimsid,
+                    "params": {
+                        "sn": dialog.mail,
+                        "fromMsgId": dialog.lastMessageId || "0",
+                        "count": -20000,
+                        "lang": "en",
+                        "mentions": { "resolve": false },
+                        "patchVersion": dialog.patchVersion || "0"
+                    }
+                
+                    };
+                    
+                const response = await fetch("https://u.teams.your-organization.com/api/v125/rapi/getHistory", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(requestBody)
+                    })
+                
+
+                const result = await response.json();
+                console.log(i,"!!! req:", JSON.stringify(requestBody),'\nresp: ',JSON.stringify(result))
+                // Добавляем результат в архив: имя_почты.json
+                zip.file(`${dialog.mail}.html`, generateMessengerHTML(result));
+                console.log(`Загружен: ${dialog.mail}`);
+                // Небольшая пауза, чтобы не спамить сервер (100мс)
+                await new Promise(r => setTimeout(r, 100));
+            
+            } catch (error) {
+            console.error(`Ошибка в диалоге ${dialog.mail}:`, error);
+            }
+        }
+
+    // Генерируем ZIP и скачиваем
+    const content = await zip.generateAsync({ type: "blob" });
+    const reader = new FileReader();
+    reader.onloadend = function() {
+        chrome.downloads.download({
+        url: reader.result,
+        filename: `dialogs_archive_${Date.now()}.zip`,
+        saveAs: true
+        }, () => {
+        // Сообщаем о завершении
+        chrome.tabs.sendMessage(tabId, { type: "FINISHED" });
+        });
+    };
+    reader.readAsDataURL(content);
+    }
 
 // Make AI API request based on provider
 async function makeAiRequest(request) {

@@ -1000,6 +1000,71 @@
         });
     }
 
+    // Функция для создания и вставки кнопки
+    function injectLoadMessagesButton() {
+        const buttonContainer = document.querySelector('.im-topbar-buttons');
+        
+        // Проверяем, есть ли контейнер и не добавили ли мы кнопку уже ранее
+        if (buttonContainer && !document.getElementById('my-custom-api-btn')) {
+            
+            // Создаем новую кнопку, копируя стили оригинальной для визуального соответствия
+            const newBtn = document.createElement('div');
+            newBtn.id = 'my-custom-api-btn';
+            newBtn.className = 'im-ui-button imButton im-write-button'; // Используем те же классы
+            newBtn.title = 'Скачать всю историю';
+            newBtn.style.backgroundColor = '#ff5722'; // Отличим её цветом (опционально)
+            //newBtn.style.marginLeft = '8px';
+            newBtn.style.cssText = 'background-color: #2196F3; margin-left: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; color: white; font-size: 10px; font-weight: bold; min-width: 30px;';
+            newBtn.innerText = 'ZIP';
+            //newBtn.style.cursor = 'pointer';
+
+            // Событие клика
+            newBtn.addEventListener('click', () => {
+                const rawData = localStorage.getItem('_AIM_dialogs_data');
+                const firstBraceIndex = rawData.indexOf('{');
+                if (firstBraceIndex === -1) throw new Error("JSON не найден в строке");
+                
+                const jsonPart = rawData.substring(firstBraceIndex);
+                const dialogsData = JSON.parse(jsonPart);
+                
+                // Проверяем наличие массива dialogs
+                if (dialogsData && dialogsData.dialogs) {
+                    const connectData = JSON.parse(localStorage.getItem('_AIM_connectData'));
+                    if (connectData) {
+                        console.log('Кнопка нажата, отправка данных...');
+                        chrome.runtime.sendMessage({
+                        type: "LOAD_HISTORY_REQUEST",
+                        payload: {connectData, dialogsData}
+                        }, (response) => {
+                        if (response && response.success) {
+                            alert('Запрос успешно отправлен!');
+                        } else {
+                            alert('Ошибка при отправке: ' + (response?.error || 'неизвестно'));
+                        }
+                        });
+                    } else {
+                        alert('Ошибка: Данные _AIM_dialogs_data не найдены в localStorage');
+                    }
+                }
+            });
+
+            buttonContainer.appendChild(newBtn);
+        }
+    }
+
+    // Слушаем сообщения о прогрессе от background.js
+    chrome.runtime.onMessage.addListener((msg) => {
+        const btn = document.getElementById('my-custom-api-btn');
+        if (!btn) return;
+
+        if (msg.type === "PROGRESS") {
+            btn.innerText = `${msg.current}/${msg.total}`;
+        } else if (msg.type === "FINISHED") {
+            btn.innerText = 'ZIP';
+            btn.removeAttribute('data-loading');
+            alert('Все файлы собраны в ZIP!');
+        }
+    });
     /**
      * Initialize
      */
@@ -1081,6 +1146,7 @@
 
         // Watch for new messages
         const observer = new MutationObserver(() => {
+            injectLoadMessagesButton();
             processMessages();
         });
 
@@ -1093,6 +1159,8 @@
 
         // Initialize Call Recording
         initCallRecording();
+        // добавляем кнопку скачать историю
+        injectLoadMessagesButton();
     }
 
     // Initialize Call Recording Manager
