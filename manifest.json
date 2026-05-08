@@ -11,8 +11,7 @@
     "downloads"
   ],
   "background": {
-    "service_worker": "background.js",
-    "type": "module" 
+    "service_worker": "background.js"
   },
   "host_permissions": [
     "https://teams.your-organization.com/*",
@@ -42,6 +41,7 @@
         "https://webim.teams.your-organization.com/*"
       ],
       "js": [
+        "jszip.min.js", 
         "ai-provider.js",
         "modules/call-recording/audio-mixer.js",
         "modules/call-recording/call-detector.js",
