@@ -54,7 +54,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         return true; // Will respond asynchronously
     }
+
 });
+
 
 // Make AI API request based on provider
 async function makeAiRequest(request) {

@@ -1000,6 +1000,350 @@
         });
     }
 
+    async function loadChatData(aimsid, threadId, dialog) {
+    // Пример: return await fetch(`/api/chat/${threadId}`).then(r => r.json());
+    console.log(`Загрузка данных для диалога: ${dialog?.mail || threadId}`);
+        /**
+         * Generate UUID for request ID
+         */
+    function generateUUID() {
+        return 'xxxxxx-xxxxxxxxxx'.replace(/[x]/g, function(c) {
+            const r = Math.random() * 10 | 0;
+            //const v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return r.toString(10);
+        });
+    }
+
+    try {
+        const requestBody = {
+            "reqId": generateUUID(),
+            "aimsid": aimsid,
+            "params": {
+                "sn": dialog?.mail || threadId,
+                "fromMsgId": dialog?.lastMessageId || "-1",
+                "count": -20000,
+                "lang": "en",
+                "mentions": { "resolve": false },
+                "patchVersion": dialog?.patchVersion || "init"
+            }
+        };
+        
+        const response = await fetch(`${RAPI_URL}/api/v${RAPI_API_VERSION}/rapi/getHistory`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody)
+        })
+    
+
+        const result = await response.json();
+        //console.log("!!! req:", JSON.stringify(requestBody),'\nresp: ',JSON.stringify(result))
+        return result; // Тут должны быть данные в том же формате JSON
+    }
+    catch (error){
+        console.error(`Ошибка в диалоге ${dialog?.mail || threadId}:`, error);
+        return undefined;
+    }
+}
+
+async function getAndSaveImage(imgFolder, filename, id, aimsid){
+    try {
+    console.log("Cкачиваниe картинки:", filename);
+    const baseUrl = `${RAPI_URL}/api/v${RAPI_API_VERSION}/files/info/${id}/`;
+    const params = {
+        aimsid: aimsid,
+        previews: '192,600,800,xlarge'
+    };
+
+    const queryString = new URLSearchParams(params).toString();
+
+    // Собираем полный URL
+    const finalUrl = `${baseUrl}?${queryString}`;
+
+    const response = await fetch(finalUrl, {
+    "headers": {
+        "cache-control": "no-cache",
+    },
+    "body": null,
+    "method": "GET",
+    "mode": "cors",
+    "credentials": "omit"
+    });
+    const result = await response.json();
+    if (result?.result?.info?.dlink) {
+        const response = await fetch(result?.result?.info?.dlink);
+        const blob = await response.blob();
+        
+        // Создаем уникальное имя файла
+        const fileName = `${id}_${filename}`;
+        
+        // Добавляем в архив
+        imgFolder.file(fileName, blob);
+    }
+    } catch (e) {
+        console.error("Ошибка скачивания картинки:", filename, e);
+    }
+}
+
+async function generateMessengerHTML(imgFolder, data, aimsid, isThread) {
+    if (!data) return;
+    const messages = [...data.results.messages].sort((a, b) => a.time - b.time);
+    
+    // Используем Promise.all, чтобы обработать все сообщения параллельно
+    const messageNodes = await Promise.all(messages.map(async (msg, index) => {
+        // Если это тред и индекс 0 (первое сообщение) — возвращаем пустую строку
+        if (isThread && index === 0) return '';
+        const time = new Date(msg.time * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const date = new Date(msg.time * 1000).toLocaleDateString('ru-RU');
+        const isOut = msg.outgoing === true;
+        const sender = msg.chat?.sender || msg.chat?.name ||  "";
+
+
+
+      /*   let contentHtml = `<div class="text">${msg.text || ""}</div>`;
+        
+        // Рендерим вложения (картинки/файлы), если они есть
+        if (msg.parts) {
+            msg.parts.forEach(p => {
+                const pText = p.text || p.captionedContent?.caption;
+                if (pText) contentHtml += `<div class="text">${pText}</div>`;
+            });
+        }
+*/
+        let contentHtml = "";
+
+        // 1. Проверяем основной текст
+        if (msg.text) {
+            contentHtml += `<div class="text">${msg.text}</div>`;
+        } 
+
+        // 2. Собираем все из массива parts
+        if (msg.parts && msg.parts.length > 0) {
+            msg.parts.forEach(part => {
+                const partText = part.captionedContent?.caption || part.text || "";
+                if (partText) contentHtml += `<div class="text">${partText}</div>`;
+            });
+        }
+
+        // 3. Собираем все медиа из filesharing
+        if (msg.filesharing && msg.filesharing.length > 0) {
+            for (const file of msg.filesharing) {
+                if (file.mime && file.mime.includes('image')) {
+                    // Ждем завершения загрузки и сохранения в zip-папку
+                    await getAndSaveImage(imgFolder, file.name, file.id, aimsid);
+                    
+                    // Добавляем тег img с локальным путем
+                    contentHtml += `
+                        <img src="images/${file.id}_${file.name}" 
+                            style="max-width:100%; border-radius:8px; margin-bottom:5px; display:block;">`;
+                }
+                
+                if (file.caption) {
+                    contentHtml += `<div class="text">${file.caption}</div>`;
+                } else if (!file.mime || !file.mime.includes('image')) {
+                    // Если это не картинка, пишем название файла
+                    contentHtml += `<div class="text">📎 Файл: ${file.name}</div>`;
+                }
+            }
+        }
+        let messageText='';
+        // Если это сервисное сообщение (добавление в чат и т.д.)
+        if (msg.class === "event" && !msg.text) {
+            const memberEvent = msg.chat?.memberEvent;
+            if (memberEvent) {
+                messageText = `👤 ${sender} добавил участников: ${memberEvent.members.join(', ')}`;
+            }
+            return `<div class="event-message">${messageText} <br><small>${date} ${time}</small></div>`;
+        }
+
+        // ЛОГИКА ТРЕДА
+        let threadHtml = "";
+        if (msg.thread && msg.thread.threadId) {
+            const threadData = await loadChatData(aimsid, msg.thread.threadId, null);
+            if (threadData && threadData.results?.messages) {
+                const count = threadData.results.messages.length;
+                // Рекурсивно вызываем эту же функцию для отрисовки внутренностей треда
+                const innerHtml = await generateMessengerHTML(imgFolder, threadData, aimsid, true); 
+                
+                // Извлекаем только содержимое контейнера из вложенного HTML
+                const bodyMatch = innerHtml?.match(/<div class="container">([\s\S]*)<\/div>/);
+                const threadBody = bodyMatch ? bodyMatch[1] : "";
+
+                threadHtml = `
+                    <div class="thread-wrapper">
+                        <button class="thread-toggle" onclick="this.nextElementSibling.classList.toggle('open')">
+                            💬 Ответы (${count-1})
+                        </button>
+                        <div class="thread-content">
+                            ${threadBody}
+                        </div>
+                    </div>`;
+            }
+        }
+
+        return `
+        <div class="message-row ${isOut ? 'out' : 'in'}">
+            <div class="bubble">
+                <div class="sender-name">${sender}</div>
+                ${contentHtml}
+                ${threadHtml}
+                <div class="meta">${date} ${time}</div>
+            </div>
+        </div>`;
+    }));
+
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body { background: #e6ebee; font-family: sans-serif; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; }
+        .message-row { display: flex; margin-bottom: 10px; width: 100%; }
+        .message-row.out { justify-content: flex-end; }
+        .bubble { max-width: 85%; padding: 10px; border-radius: 12px; background: #fff; box-shadow: 0 1px 2px #0002; }
+        .out .bubble { background: #effdde; }
+        .sender-name { font-size: 11px; font-weight: bold; color: #128c7e; margin-bottom: 4px; }
+        .text { font-size: 14px; white-space: pre-wrap; }
+        .meta { font-size: 10px; color: #999; text-align: right; margin-top: 4px; }
+        
+        /* Стили треда */
+        .thread-wrapper { margin-top: 8px; border-left: 2px solid #ccc; padding-left: 8px; }
+        .thread-toggle { 
+            background: #f0f0f0; border: none; padding: 4px 8px; border-radius: 4px; 
+            cursor: pointer; font-size: 12px; color: #555; width: 100%; text-align: left;
+        }
+        .thread-toggle:hover { background: #e0e0e0; }
+        .thread-content { display: none; margin-top: 8px; transform: scale(0.95); transform-origin: top; }
+        .thread-content.open { display: block; }
+        /* Системные уведомления */
+        .event-message { 
+            align-self: center; background: rgba(0,0,0,0.05); color: #666; 
+            font-size: 12px; padding: 6px 15px; border-radius: 20px; 
+            margin: 15px 0; text-align: center; max-width: 90%;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">${messageNodes.join('')}</div>
+</body>
+</html>`;
+}
+
+async function processDialogs(message) {
+    // ВАЖНО: Инициализация объекта JSZip
+    const zip = new JSZip(); 
+    const imgFolder = zip.folder("images");
+    const { connectData, dialogsData } = message;
+    const total = dialogsData.dialogs.length;
+    const btn = document.getElementById('my-custom-api-btn');
+
+    console.log("LOAD_HISTORY_REQUEST total: ", total, "aim ", connectData.aimsid)
+    for (let i = 0; i < total; i++) {
+        const dialog = dialogsData.dialogs[i];   
+            // Отправляем прогресс в content.js
+        btn.innerText = `${i + 1}/${total}`; 
+
+        try {
+                            
+
+        const result = await loadChatData(connectData.aimsid, null, dialog);
+        // Добавляем результат в архив: имя_почты.json
+        if (result?.results?.messages && result.results.messages.length > 0) {
+            if (! result.results.parentTopic) {// треды сохраним внутри главного чата
+                const chatname = dialog.mail.includes("@chat.agent") ? result.results?.messages[0]?.chat?.name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').trim() :  dialog.mail;
+                zip.file(`${chatname}.html`, await generateMessengerHTML(imgFolder, result, connectData.aimsid, false));
+                console.log(`Загружен: ${chatname}`);
+            }
+        }
+        // Небольшая пауза, чтобы не спамить сервер (100мс)
+        await new Promise(r => setTimeout(r, 100));
+    
+        } catch (error) {
+        console.error(`Ошибка в диалоге ${dialog.mail}:`, error);
+        }
+    }
+try {
+    // Генерируем ZIP и скачиваем
+    const content = await zip.generateAsync({ type: "blob" });
+    const url = URL.createObjectURL(content);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dialogs_archive_${Date.now()}.zip`;
+    document.body.appendChild(a); // Обязательно для некоторых версий Chrome
+    a.click();
+
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+        a.remove();
+        btn.innerText = '💾';
+        btn.removeAttribute('data-loading');
+        alert('Все файлы собраны в ZIP!');
+    }, 1000);
+   
+} catch (error) {
+        console.error(`Ошибка в cоздании zip:`, error);
+        btn.innerText = '💾';
+        btn.removeAttribute('data-loading');
+        }
+}
+
+    // Функция для создания и вставки кнопки
+    function injectLoadMessagesButton() {
+        const buttonContainer = document.querySelector('.im-topbar-buttons');
+        
+        // Проверяем, есть ли контейнер и не добавили ли мы кнопку уже ранее
+        if (buttonContainer && !document.getElementById('my-custom-api-btn')) {
+            
+            // Создаем новую кнопку, копируя стили оригинальной для визуального соответствия
+            const newBtn = document.createElement('div');
+            newBtn.id = 'my-custom-api-btn';
+            newBtn.className = 'im-ui-button imButton'; // Используем те же классы
+            newBtn.title = 'Скачать всю историю';
+            
+            //newBtn.style.marginLeft = '8px';
+            // Добавляем стили, включая сброс позиционирования и отступ справа
+            newBtn.style.cssText = `
+               right: 38px;
+               cursor: pointer;
+               display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+        width: 60px;
+            `;
+
+    
+            newBtn.innerText = '💾';
+            newBtn.title = 'Сохранить переписку в ZIP';
+            //newBtn.style.cursor = 'pointer';
+
+            // Событие клика
+            newBtn.addEventListener('click', async () => {
+                const rawData = localStorage.getItem('_AIM_dialogs_data');
+                const firstBraceIndex = rawData.indexOf('{');
+                if (firstBraceIndex === -1) throw new Error("JSON не найден в строке");
+                
+                const jsonPart = rawData.substring(firstBraceIndex);
+                const dialogsData = JSON.parse(jsonPart);
+                
+                // Проверяем наличие массива dialogs
+                if (dialogsData && dialogsData.dialogs) {
+                    const connectData = JSON.parse(localStorage.getItem('_AIM_connectData'));
+                    if (connectData) {
+                        console.log('Кнопка нажата, отправка данных...');
+                        await processDialogs({connectData, dialogsData});
+                    } else {
+                        alert('Ошибка: Данные _AIM_dialogs_data не найдены в localStorage');
+                    }
+                }
+            });
+        // Вставляем В НАЧАЛО контейнера (станет слева)
+            buttonContainer.prepend(newBtn);
+            //buttonContainer.appendChild(newBtn);
+        }
+    }
+
     /**
      * Initialize
      */
@@ -1081,6 +1425,7 @@
 
         // Watch for new messages
         const observer = new MutationObserver(() => {
+            injectLoadMessagesButton();
             processMessages();
         });
 
@@ -1093,6 +1438,8 @@
 
         // Initialize Call Recording
         initCallRecording();
+        // добавляем кнопку скачать историю
+        injectLoadMessagesButton();
     }
 
     // Initialize Call Recording Manager

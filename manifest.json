@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "VK Teams Custom Reactions",
-  "version": "1.1.0",
-  "description": "Add custom emoji reactions to VK Teams messages",
+  "version": "1.2.0",
+  "description": "Add custom emoji reactions to VK Teams messages and archive all messages",
   "permissions": [
     "activeTab",
     "cookies",
     "storage",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "downloads"
   ],
   "background": {
     "service_worker": "background.js"
@@ -40,6 +41,7 @@
         "https://webim.teams.your-organization.com/*"
       ],
       "js": [
+        "jszip.min.js", 
         "ai-provider.js",
         "modules/call-recording/audio-mixer.js",
         "modules/call-recording/call-detector.js",

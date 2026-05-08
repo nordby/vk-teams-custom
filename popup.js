@@ -15,7 +15,7 @@
     async function getAllTeamsTabs() {
         try {
             const patterns = [
-                '*://teams.your-organization.com/*',
+                  '*://teams.your-organization.com/*',
                 '*://*.teams.your-organization.com/*',
                 '*://webim.teams.your-organization.com/*'
             ];
