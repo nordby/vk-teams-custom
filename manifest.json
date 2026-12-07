@@ -1,18 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "VK Teams Custom Emoji",
-  "version": "2.0.0",
-  "description": "Custom emoji reactions for VK Teams (webim.lesta.group)",
-  "permissions": ["storage"],
-  "host_permissions": ["https://webim.lesta.group/*", "https://u.lesta.group/*"],
-  "action": {
-    "default_popup": "popup.html",
-    "default_icon": {
-      "48": "icon48.png",
-      "128": "icon128.png"
-    },
-    "default_title": "VK Teams Custom Emoji"
-  },
+  "name": "VK Teams Emoji",
+  "version": "1.0.0",
+  "description": "Custom emoji for webim.lesta.group",
+  "host_permissions": [
+    "https://webim.lesta.group/*",
+    "https://u.lesta.group/*"
+  ],
   "content_scripts": [
     {
       "matches": ["https://webim.lesta.group/*"],
